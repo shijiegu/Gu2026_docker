@@ -1,0 +1,111 @@
+name: Workspace Sites Preview Draft
+on:
+  pull_request:
+    branches: ['publish']
+permissions:
+  contents: read
+  pull-requests: write
+# Written out from curvenote/actions/.github/workflows/draft.yml@v1, which can't pass
+# CURVENOTE_FIGURE through to the CLI. Go back to `uses:` once Curvenote's {figure} is on by default.
+env:
+  VENUE: frank-lab
+  KIND: article
+jobs:
+  strategy:
+    runs-on: ubuntu-latest
+    outputs:
+      check: ${{ steps.build-strategy.outputs.check }}
+      preview: ${{ steps.build-strategy.outputs.preview }}
+      matrix: ${{ steps.build-strategy.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+      - name: Get changed files
+        id: changed-files
+        uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96
+        with:
+          json: 'true'
+          write_output_files: 'true'
+          safe_output: 'false'
+          output_dir: ${{ runner.temp }}/changed-files
+      - id: build-strategy
+        uses: curvenote/actions/strategy@v1.0.23
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          changed-files-json: ${{ runner.temp }}/changed-files/all_changed_files.json
+          path: 'article'
+          enforce-single-folder: 'false'
+          id-pattern-regex: '^([a-zA-Z0-9-]{36})$'
+          preview-label: true
+          # Every PR into `publish` previews the article, even if it doesn't touch `article/`
+          include-unchanged: 'true'
+  submit-draft:
+    needs: strategy
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/curvenote/cli:latest
+    concurrency:
+      group: draft-${{ github.event.pull_request.head.repo.full_name }}-${{ github.head_ref }}-${{ matrix.working-directory }}
+      cancel-in-progress: true
+    if: ${{ toJson(fromJson(needs.strategy.outputs.matrix).include) != '[]' && needs.strategy.outputs.preview == 'true'}}
+    strategy:
+      fail-fast: false
+      matrix: ${{fromJson(needs.strategy.outputs.matrix)}}
+    env:
+      CURVENOTE_FIGURE: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+      - uses: curvenote/actions/submit@v1.0.23
+        env:
+          CURVENOTE_TOKEN: ${{ secrets.CURVENOTE_TOKEN }}
+        with:
+          id: ${{ matrix.id }}
+          venue: ${{ env.VENUE }}
+          kind: ${{ env.KIND }}
+          working-directory: ${{ matrix.working-directory }}
+          draft: true
+  check:
+    needs: strategy
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/curvenote/cli:latest
+    if: ${{ toJson(fromJson(needs.strategy.outputs.matrix).include) != '[]' && needs.strategy.outputs.check == 'true'}}
+    strategy:
+      fail-fast: false
+      matrix: ${{fromJson(needs.strategy.outputs.matrix)}}
+    env:
+      CURVENOTE_FIGURE: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+      - name: Run curvenote check
+        run: curvenote check "$VENUE" --kind "$KIND"
+        working-directory: ${{ matrix.working-directory }}
+        env:
+          CURVENOTE_TOKEN: ${{ secrets.CURVENOTE_TOKEN }}
+  summary:
+    if: ${{ always() }}
+    needs:
+      - strategy
+      - submit-draft
+      - check
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: curvenote/actions/submit-summary@v1.0.23
+        id: summary
+        with:
+          matrix: '${{ needs.strategy.outputs.matrix }}'
+      - uses: curvenote/actions/upsert-comment@v1.0.23
+        with:
+          title: Curvenote Preview
+          comment: '${{ steps.summary.outputs.comment }}'

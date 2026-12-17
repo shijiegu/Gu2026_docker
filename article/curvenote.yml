@@ -1,0 +1,12 @@
+version: 1
+project:
+  id: 90e98e0a-6cd6-41b6-9c5b-b8f3bc0fe87b
+  title: Gu et al. 2026
+  authors:
+    - name: Shijie Gu
+  license: CC-BY-4.0
+  github: https://github.com/shijiegu/Gu2026_docker
+  toc:
+    - file: index.md
+site:
+  title: Gu et al. 2026
